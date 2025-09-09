@@ -1,0 +1,4 @@
+subject,sender,body,urls,label
+Meeting reminder for tomorrow,colleague@company.com,"Hi there, just a reminder about our meeting tomorrow at 2 PM.",https://company.com/calendar,legitimate
+URGENT: Account Suspended!!!,security@bamk.com,Your account has been SUSPENDED! Click here: http://bit.ly/urgent123,"http://bit.ly/urgent123,http://suspicious.tk/verify",phishing
+Weekly report attached,manager@company.com,Please find the weekly report attached. Let me know if you have questions.,,legitimate
