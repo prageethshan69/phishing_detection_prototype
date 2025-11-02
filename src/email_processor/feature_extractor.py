@@ -1,26 +1,18 @@
-# src/email_processor/feature_extractor.py
-import re
-import tldextract
-from urllib.parse import urlparse
-from collections import Counter
-import nltk
-from textblob import TextBlob
-import string
-from typing import Dict, List, Any
-import logging
+"""
+Enhanced feature extraction matching training data
+"""
 from dataclasses import dataclass
-import hashlib
-import math
+import re
+from typing import Dict
+import statistics
+import logging
 
-# Set up logging
-logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
 @dataclass
 class EmailFeatures:
-    """Comprehensive email feature set for phishing detection"""
-    # Content features
+    # Basic content features
     content_length: int = 0
     word_count: int = 0
     sentence_count: int = 0
@@ -41,324 +33,248 @@ class EmailFeatures:
     shortened_urls: int = 0
     suspicious_tlds: int = 0
     url_length_mean: float = 0.0
-    url_length_max: float = 0.0
-    url_length_min: float = 0.0
+    url_length_max: int = 0
+    url_length_min: int = 0
 
-    # Header features
+    # Subject features
     subject_length: int = 0
     subject_capital_ratio: float = 0.0
     subject_exclamation_count: int = 0
+
+    # Sender features
     sender_reputation_score: float = 0.5
 
-    # Structural features
+    # Structure features
     html_ratio: float = 0.0
     attachment_count: int = 0
     image_count: int = 0
     link_count: int = 0
 
-    # Behavioral features
+    # Keyword features (IMPORTANT!)
     urgency_keywords: int = 0
     financial_keywords: int = 0
     social_engineering_keywords: int = 0
 
-    # Email ID for tracking
-    email_id: str = ""
-
 
 class FeatureExtractor:
-    """Comprehensive email feature extraction for phishing detection"""
+    """Extract features from parsed emails"""
 
     def __init__(self):
-        self.logger = logging.getLogger(__name__)
+        """Initialize with keyword lists"""
+        # Define keyword lists
+        self.urgency_words = [
+            'urgent', 'immediately', 'act now', 'expires', 'limited time',
+            'hurry', 'deadline', 'final notice', 'last chance', 'expire',
+            '24 hours', '48 hours', 'today only', 'now'
+        ]
 
-        # Suspicious TLDs commonly used in phishing
-        self.suspicious_tlds = {
-            'tk', 'ml', 'ga', 'cf', 'click', 'download', 'zip',
-            'accountant', 'cricket', 'science', 'work', 'webcam'
-        }
+        self.financial_words = [
+            'account', 'payment', 'verify', 'suspended', 'bank', 'paypal',
+            'credit card', 'wire transfer', 'refund', 'invoice', 'billing',
+            'transaction', 'money', 'transfer', 'confirm payment'
+        ]
 
-        # URL shortening services
-        self.url_shorteners = {
-            'bit.ly', 'tinyurl.com', 'goo.gl', 't.co', 'short.link',
-            'ow.ly', 'buff.ly', 'is.gd', 'tiny.cc', 'rebrand.ly'
-        }
+        self.social_engineering_words = [
+            'click here', 'verify now', 'confirm identity', 'update account',
+            'reset password', 'suspended account', 'unusual activity',
+            'security alert', 'confirm your', 'validate', 'dear customer',
+            'dear user', 'valued customer'
+        ]
 
-        # Keyword categories for behavioral analysis
-        self.urgency_keywords = {
-            'urgent', 'immediate', 'asap', 'emergency', 'deadline',
-            'expires', 'limited time', 'act now', 'hurry', 'quickly',
-            'expire', 'expiring', 'final notice', 'last chance'
-        }
+        self.suspicious_tlds_list = [
+            '.tk', '.ml', '.ga', '.cf', '.gq', '.xyz', '.top', '.club',
+            '.work', '.click', '.link'
+        ]
 
-        self.financial_keywords = {
-            'bank', 'account', 'credit card', 'payment', 'money',
-            'transfer', 'withdraw', 'deposit', 'financial', 'billing',
-            'invoice', 'refund', 'tax', 'irs', 'paypal', 'visa',
-            'mastercard', 'loan', 'debt', 'prize', 'winner'
-        }
+        self.url_shorteners = [
+            'bit.ly', 'tinyurl', 'goo.gl', 't.co', 'ow.ly', 'short.link'
+        ]
 
-        self.social_engineering_keywords = {
-            'verify', 'confirm', 'update', 'suspend', 'locked',
-            'security', 'alert', 'warning', 'click here', 'login',
-            'password', 'username', 'access', 'blocked', 'disabled',
-            'reactivate', 'validate', 'authenticate'
-        }
+    def extract_features(self, parsed_email: Dict) -> EmailFeatures:
+        """Extract comprehensive features from parsed email"""
 
-    def extract_features(self, email_content) -> EmailFeatures:
-        """Extract comprehensive features from email content"""
+        subject = parsed_email.get('subject', '')
+        body = parsed_email.get('body', '')
+        sender = parsed_email.get('sender', '')
 
-        # Combine text content for analysis
-        full_text = f"{email_content.subject} {email_content.body_text}"
+        content = subject + " " + body
+        content_lower = content.lower()
 
-        features = EmailFeatures()
-        features.email_id = email_content.message_id
+        # Basic counts
+        words = content.split()
+        word_count = len(words)
+        content_length = len(content)
 
-        # Content features
-        features.content_length = len(full_text)
-        features.word_count = self._count_words(full_text)
-        features.sentence_count = self._count_sentences(full_text)
-        features.avg_word_length = self._average_word_length(full_text)
-        features.capital_ratio = self._capital_ratio(full_text)
-        features.digit_ratio = self._digit_ratio(full_text)
-        features.punctuation_ratio = self._punctuation_ratio(full_text)
+        # Sentences
+        sentences = re.split(r'[.!?]+', content)
+        sentence_count = len([s for s in sentences if s.strip()])
 
-        # Linguistic features
-        features.spelling_errors = self._count_spelling_errors(full_text)
-        features.sentiment_polarity = self._sentiment_polarity(full_text)
-        features.sentiment_subjectivity = self._sentiment_subjectivity(full_text)
-        features.readability_score = self._readability_score(full_text)
+        # Average word length
+        avg_word_length = statistics.mean([len(w) for w in words]) if words else 0
 
-        # URL features
-        url_stats = self._analyze_urls(email_content.urls)
-        features.url_count = url_stats['count']
-        features.unique_domains = url_stats['unique_domains']
-        features.shortened_urls = url_stats['shortened_urls']
-        features.suspicious_tlds = url_stats['suspicious_tlds']
-        features.url_length_mean = url_stats['length_mean']
-        features.url_length_max = url_stats['length_max']
-        features.url_length_min = url_stats['length_min']
+        # Character ratios
+        if content_length > 0:
+            capital_ratio = sum(1 for c in content if c.isupper()) / content_length
+            digit_ratio = sum(1 for c in content if c.isdigit()) / content_length
+            punctuation_ratio = sum(1 for c in content if c in '!?,.:;') / content_length
+        else:
+            capital_ratio = digit_ratio = punctuation_ratio = 0
 
-        # Header features
-        features.subject_length = len(email_content.subject)
-        features.subject_capital_ratio = self._capital_ratio(email_content.subject)
-        features.subject_exclamation_count = email_content.subject.count('!')
-        features.sender_reputation_score = self._sender_reputation(email_content.sender)
+        # URL extraction and analysis
+        urls = re.findall(r'http[s]?://(?:[a-zA-Z]|[0-9]|[$-_@.&+]|[!*\\(\\),]|(?:%[0-9a-fA-F][0-9a-fA-F]))+', content)
+        url_count = len(urls)
 
-        # Structural features
-        features.html_ratio = self._html_ratio(email_content.body_text, email_content.body_html)
-        features.attachment_count = len(email_content.attachments)
-        features.image_count = self._count_images(email_content.body_html)
-        features.link_count = self._count_links(email_content.body_html)
-
-        # Behavioral features
-        features.urgency_keywords = self._count_keywords(full_text, self.urgency_keywords)
-        features.financial_keywords = self._count_keywords(full_text, self.financial_keywords)
-        features.social_engineering_keywords = self._count_keywords(full_text, self.social_engineering_keywords)
-
-        return features
-
-    def _count_words(self, text: str) -> int:
-        """Count words in text"""
-        if not text:
-            return 0
-        return len(text.split())
-
-    def _count_sentences(self, text: str) -> int:
-        """Count sentences in text"""
-        if not text:
-            return 0
-        try:
-            return len(nltk.sent_tokenize(text))
-        except Exception:
-            # Fallback to simple period counting
-            return text.count('.') + text.count('!') + text.count('?')
-
-    def _average_word_length(self, text: str) -> float:
-        """Calculate average word length"""
-        if not text:
-            return 0.0
-        words = text.split()
-        if not words:
-            return 0.0
-        return sum(len(word) for word in words) / len(words)
-
-    def _capital_ratio(self, text: str) -> float:
-        """Calculate ratio of capital letters"""
-        if not text:
-            return 0.0
-        letters = [c for c in text if c.isalpha()]
-        if not letters:
-            return 0.0
-        return sum(1 for c in letters if c.isupper()) / len(letters)
-
-    def _digit_ratio(self, text: str) -> float:
-        """Calculate ratio of digits"""
-        if not text:
-            return 0.0
-        return sum(1 for c in text if c.isdigit()) / len(text)
-
-    def _punctuation_ratio(self, text: str) -> float:
-        """Calculate ratio of punctuation"""
-        if not text:
-            return 0.0
-        return sum(1 for c in text if c in string.punctuation) / len(text)
-
-    def _count_spelling_errors(self, text: str) -> int:
-        """Count potential spelling errors using TextBlob"""
-        if not text:
-            return 0
-        try:
-            blob = TextBlob(text)
-            words = blob.words
-            errors = 0
-
-            # Simple spell check for words longer than 3 characters
-            for word in words:
-                if len(word) > 3 and word.isalpha():
-                    corrected = word.correct()
-                    if str(word).lower() != str(corrected).lower():
-                        errors += 1
-            return errors
-        except Exception:
-            return 0
-
-    def _sentiment_polarity(self, text: str) -> float:
-        """Calculate sentiment polarity (-1 to 1)"""
-        if not text:
-            return 0.0
-        try:
-            blob = TextBlob(text)
-            return blob.sentiment.polarity
-        except Exception:
-            return 0.0
-
-    def _sentiment_subjectivity(self, text: str) -> float:
-        """Calculate sentiment subjectivity (0 to 1)"""
-        if not text:
-            return 0.0
-        try:
-            blob = TextBlob(text)
-            return blob.sentiment.subjectivity
-        except Exception:
-            return 0.0
-
-    def _readability_score(self, text: str) -> float:
-        """Simple readability score (words per sentence)"""
-        if not text:
-            return 0.0
-        words = len(text.split())
-        sentences = self._count_sentences(text)
-        if sentences == 0:
-            return 0.0
-        return words / sentences
-
-    def _analyze_urls(self, urls: List[str]) -> Dict[str, Any]:
-        """Comprehensive URL analysis"""
-        if not urls:
-            return {
-                'count': 0, 'unique_domains': 0, 'shortened_urls': 0,
-                'suspicious_tlds': 0, 'length_mean': 0.0,
-                'length_max': 0.0, 'length_min': 0.0
-            }
-
-        domains = set()
-        shortened_count = 0
-        suspicious_count = 0
-        lengths = []
-
+        # Unique domains
+        domains = []
         for url in urls:
-            try:
-                # Domain analysis
-                extracted = tldextract.extract(url)
-                domain = f"{extracted.domain}.{extracted.suffix}"
-                domains.add(domain)
+            match = re.search(r'https?://([^/]+)', url)
+            if match:
+                domains.append(match.group(1))
+        unique_domains = len(set(domains))
 
-                # Check for shortened URLs
-                parsed = urlparse(url)
-                if parsed.netloc in self.url_shorteners:
-                    shortened_count += 1
+        # Shortened URLs
+        shortened_urls = sum(1 for url in urls if any(short in url.lower() for short in self.url_shorteners))
 
-                # Check for suspicious TLDs
-                if extracted.suffix in self.suspicious_tlds:
-                    suspicious_count += 1
+        # Suspicious TLDs
+        suspicious_tlds = sum(1 for url in urls if any(tld in url.lower() for tld in self.suspicious_tlds_list))
 
-                # URL length
-                lengths.append(len(url))
+        # URL lengths
+        if urls:
+            url_lengths = [len(url) for url in urls]
+            url_length_mean = statistics.mean(url_lengths)
+            url_length_max = max(url_lengths)
+            url_length_min = min(url_lengths)
+        else:
+            url_length_mean = url_length_max = url_length_min = 0
 
-            except Exception:
-                continue
+        # Subject analysis
+        subject_length = len(subject)
+        subject_capital_ratio = sum(1 for c in subject if c.isupper()) / len(subject) if len(subject) > 0 else 0
+        subject_exclamation_count = subject.count('!')
 
+        # KEYWORD COUNTING (Critical for differentiation!)
+        urgency_keywords = sum(1 for word in self.urgency_words if word in content_lower)
+        financial_keywords = sum(1 for word in self.financial_words if word in content_lower)
+        social_engineering_keywords = sum(1 for word in self.social_engineering_words if word in content_lower)
+
+        # SENDER REPUTATION ANALYSIS
+        sender_reputation_score = 0.5  # Default neutral
+
+        # Extract domain from sender
+        sender_domain = ''
+        try:
+            if '@' in sender:
+                # Handle "Name <email@domain.com>" format
+                if '<' in sender:
+                    sender = sender.split('<')[1].split('>')[0]
+                sender_domain = sender.split('@')[1].lower()
+
+            # Check if from suspicious domain (LOW reputation)
+            if any(tld in sender_domain for tld in self.suspicious_tlds_list):
+                sender_reputation_score = 0.1
+                logger.info(f"Suspicious sender domain detected: {sender_domain}")
+
+            # Check if from known legitimate domain (HIGH reputation)
+            legit_domains = [
+                # E-commerce
+                'amazon.com', 'amazon.co.uk', 'amazon.ca', 'amazonses.com',
+                'ebay.com', 'etsy.com', 'shopify.com',
+                'briscoes.co.nz', 'edm.briscoes.co.nz',  # New Zealand retail
+
+                # Social media
+                'facebook.com', 'facebookmail.com', 'mail.facebook.com',
+                'instagram.com', 'linkedin.com', 'twitter.com', 'x.com',
+                'reddit.com', 'redditmail.com',  # Reddit
+
+                # Tech companies
+                'google.com','gmail.com', 'googlemail.com', 'youtube.com',
+                'googlecloud.com', 'cloud.google.com',  # Google Cloud
+                'microsoft.com', 'apple.com', 'icloud.com',
+
+                # Financial
+                'paypal.com', 'stripe.com', 'square.com',
+
+                # Travel/Hotels
+                'ihg.com', 'ihgrewardsclub.com',  # IHG Hotels
+
+                # Other major services
+                'netflix.com', 'spotify.com', 'dropbox.com',
+                'zoom.us', 'slack.com', 'github.com',
+                'atlassian.com', 'salesforce.com', 'notion.so',
+                'canva.com',  # Canva
+
+                # Email/Marketing platforms
+                'sendgrid.net', 'mailchimp.com', 'constantcontact.com',
+                'createsend.com', 'em.auth0.com', 'mail.beehiiv.com'
+            ]
+
+            if any(domain in sender_domain for domain in legit_domains):
+                sender_reputation_score = 0.9
+                logger.info(f"Legitimate sender domain detected: {sender_domain}")
+
+            # Check for free email providers (NEUTRAL to slightly positive)
+            free_email_providers = [
+                'gmail.com', 'yahoo.com', 'hotmail.com', 'outlook.com',
+                'aol.com', 'protonmail.com', 'icloud.com'
+            ]
+
+            if sender_reputation_score == 0.5:  # Only if not already classified
+                if any(provider in sender_domain for provider in free_email_providers):
+                    sender_reputation_score = 0.6
+                    logger.info(f"Free email provider detected: {sender_domain}")
+
+        except Exception as e:
+            logger.error(f"Error analyzing sender: {e}")
+            sender_reputation_score = 0.5
+
+        # HTML detection
+        html_tags = len(re.findall(r'<[^>]+>', content))
+        html_ratio = html_tags / max(word_count, 1)
+
+        # Links in body
+        link_count = content_lower.count('http')
+
+        # Readability (simple approximation)
+        readability_score = avg_word_length * 10 if avg_word_length > 0 else 0
+
+        logger.info(f"Feature extraction - Urgency: {urgency_keywords}, Financial: {financial_keywords}, "
+                    f"Social Eng: {social_engineering_keywords}, Sender Rep: {sender_reputation_score:.2f}")
+
+        return EmailFeatures(
+            content_length=content_length,
+            word_count=word_count,
+            sentence_count=sentence_count,
+            avg_word_length=avg_word_length,
+            capital_ratio=capital_ratio,
+            digit_ratio=digit_ratio,
+            punctuation_ratio=punctuation_ratio,
+            spelling_errors=0,
+            sentiment_polarity=0.0,
+            sentiment_subjectivity=0.0,
+            readability_score=readability_score,
+            url_count=url_count,
+            unique_domains=unique_domains,
+            shortened_urls=shortened_urls,
+            suspicious_tlds=suspicious_tlds,
+            url_length_mean=url_length_mean,
+            url_length_max=url_length_max,
+            url_length_min=url_length_min,
+            subject_length=subject_length,
+            subject_capital_ratio=subject_capital_ratio,
+            subject_exclamation_count=subject_exclamation_count,
+            sender_reputation_score=sender_reputation_score,
+            html_ratio=html_ratio,
+            attachment_count=0,
+            image_count=0,
+            link_count=link_count,
+            urgency_keywords=urgency_keywords,
+            financial_keywords=financial_keywords,
+            social_engineering_keywords=social_engineering_keywords
+        )
+
+    def features_to_dict(self, features: EmailFeatures) -> Dict:
+        """Convert EmailFeatures to dictionary"""
         return {
-            'count': len(urls),
-            'unique_domains': len(domains),
-            'shortened_urls': shortened_count,
-            'suspicious_tlds': suspicious_count,
-            'length_mean': sum(lengths) / len(lengths) if lengths else 0.0,
-            'length_max': max(lengths) if lengths else 0.0,
-            'length_min': min(lengths) if lengths else 0.0
-        }
-
-    def _sender_reputation(self, sender: str) -> float:
-        """Calculate sender reputation score (0-1)"""
-        if not sender:
-            return 0.0
-
-        score = 0.5  # neutral baseline
-
-        # Check for suspicious patterns
-        if re.search(r'\d{5,}', sender):  # Many consecutive digits
-            score -= 0.2
-        if re.search(r'[nN][oO][-_]?[rR][eE][pP][lL][yY]', sender):  # no-reply variations
-            score -= 0.1
-        if sender.count('.') > 3:  # Too many dots
-            score -= 0.1
-        if re.search(r'[0-9]{4,}', sender):  # Long number sequences
-            score -= 0.15
-
-        # Positive indicators
-        if '@gmail.com' in sender or '@outlook.com' in sender:
-            score += 0.1
-        if re.match(r'^[a-zA-Z]+\.[a-zA-Z]+@', sender):  # firstname.lastname pattern
-            score += 0.1
-
-        return max(0.0, min(1.0, score))
-
-    def _html_ratio(self, text_content: str, html_content: str) -> float:
-        """Calculate ratio of HTML to total content"""
-        text_len = len(text_content) if text_content else 0
-        html_len = len(html_content) if html_content else 0
-        total_length = text_len + html_len
-
-        if total_length == 0:
-            return 0.0
-        return html_len / total_length
-
-    def _count_images(self, html_content: str) -> int:
-        """Count images in HTML content"""
-        if not html_content:
-            return 0
-        return len(re.findall(r'<img[^>]*>', html_content, re.IGNORECASE))
-
-    def _count_links(self, html_content: str) -> int:
-        """Count links in HTML content"""
-        if not html_content:
-            return 0
-        return len(re.findall(r'<a[^>]*href[^>]*>', html_content, re.IGNORECASE))
-
-    def _count_keywords(self, text: str, keywords: set) -> int:
-        """Count occurrences of keywords in text (case-insensitive)"""
-        if not text:
-            return 0
-        text_lower = text.lower()
-        count = 0
-        for keyword in keywords:
-            count += text_lower.count(keyword.lower())
-        return count
-
-    def features_to_dict(self, features: EmailFeatures) -> Dict[str, Any]:
-        """Convert EmailFeatures to dictionary for pandas DataFrame"""
-        return {
-            'email_id': features.email_id,
             'content_length': features.content_length,
             'word_count': features.word_count,
             'sentence_count': features.sentence_count,
