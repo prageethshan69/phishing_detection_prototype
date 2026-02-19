@@ -565,36 +565,109 @@ class UnifiedDetectionEngine:
         logger.info(f"Base risk calculation: AI({ai_score:.2%}) * {ai_weight} + "
                     f"Behavioral({behavioral_score:.2%}) * {behavioral_weight} = {base_risk_score:.2%}")
 
-        # WHITELIST CHECK: Override for clearly safe patterns
+        # ========================================================================
+        # WHITELIST CHECKS: Override for clearly safe patterns
+        # ========================================================================
         is_clearly_safe = False
         subject = email_data.get('subject', '').lower()
+        body = email_data.get('body', '').lower()
+        sender = email_data.get('sender', '').lower()
 
-        # Check for safe patterns with reputable senders
-        if sender_reputation >= 0.9:
-            # Pattern 1: No urgency + No financial keywords
+        # Pattern 1: Facebook group notifications and updates
+        if 'facebook' in sender and sender_reputation >= 0.8:
+            facebook_safe_patterns = [
+                'post in',
+                'needs approval',
+                'group update',
+                'commented on',
+                'replied to',
+                'notification',
+                'friend request',
+                'message from',
+                'sent you a message',
+                'tagged you',
+                'invited you',
+                'activity in'
+            ]
+
+            if any(pattern in subject or pattern in body for pattern in facebook_safe_patterns):
+                is_clearly_safe = True
+                base_risk_score = min(base_risk_score, 0.22)
+                logger.info("✅ CLEARLY SAFE: Facebook notification/group activity")
+
+        # Pattern 2: Other social media notifications
+        if not is_clearly_safe:
+            social_platforms = {
+                'linkedin': ['has a new update', 'connection request', 'job alert', 'profile view', 'message from'],
+                'instagram': ['liked your', 'commented on', 'started following', 'sent you a message'],
+                'twitter': ['new notification', 'mentioned you', 'retweeted', 'liked your tweet'],
+                'x.com': ['new notification', 'mentioned you', 'reposted', 'liked your post'],
+                'reddit': ['new message', 'comment reply', 'post reply', 'upvoted'],
+                'tiktok': ['liked your video', 'commented on', 'started following']
+            }
+
+            for platform, patterns in social_platforms.items():
+                if platform in sender and sender_reputation >= 0.8:
+                    if any(pattern in subject or pattern in body for pattern in patterns):
+                        is_clearly_safe = True
+                        base_risk_score = min(base_risk_score, 0.22)
+                        logger.info(f"✅ CLEARLY SAFE: {platform.title()} notification")
+                        break
+
+        # Pattern 3: Transactional emails from verified senders
+        if not is_clearly_safe and sender_reputation >= 0.9:
+            transactional_patterns = [
+                'order', 'shipped', 'delivery', 'receipt', 'confirmation',
+                'tracking', 'invoice', 'payment received', 'subscription',
+                'welcome', 'thank you for', 'successfully', 'completed'
+            ]
+
+            if any(pattern in subject for pattern in transactional_patterns):
+                is_clearly_safe = True
+                base_risk_score = min(base_risk_score, 0.20)
+                logger.info("✅ CLEARLY SAFE: Transactional email from verified sender")
+
+        # Pattern 4: General notifications from legitimate services
+        if not is_clearly_safe and sender_reputation >= 0.9:
+            notification_keywords = [
+                'notification', 'alert', 'reminder', 'update',
+                'weekly digest', 'daily summary', 'newsletter'
+            ]
+
+            if any(keyword in subject for keyword in notification_keywords):
+                # Check for absence of phishing indicators
+                risk_factors = ai_result.get('risk_factors', [])
+                has_urgency = any('🚨 URGENT' in f for f in risk_factors)
+                has_financial = any('🚨 FINANCIAL' in f for f in risk_factors)
+                has_critical = any('🚨 CRITICAL' in f for f in risk_factors)
+
+                if not (has_urgency or has_financial or has_critical):
+                    is_clearly_safe = True
+                    base_risk_score = min(base_risk_score, 0.25)
+                    logger.info("✅ CLEARLY SAFE: Routine notification from verified sender")
+
+        # Pattern 5: Reputable sender with no phishing indicators
+        if not is_clearly_safe and sender_reputation >= 0.9:
             risk_factors = ai_result.get('risk_factors', [])
-            has_urgency = any('🚨 URGENT' in f or '⚠️ Contains' in f and 'urgency' in f.lower() for f in risk_factors)
+            has_urgency = any('🚨 URGENT' in f or ('⚠️ Contains' in f and 'urgency' in f.lower()) for f in risk_factors)
             has_financial = any('🚨 FINANCIAL' in f or 'financial' in f.lower() for f in risk_factors)
             has_social_eng = any('🚨 SOCIAL ENGINEERING' in f for f in risk_factors)
             has_critical = any('🚨 CRITICAL' in f for f in risk_factors)
+            has_suspicious_url = any('suspicious domain' in f.lower() for f in risk_factors)
 
-            if not (has_urgency or has_financial or has_social_eng or has_critical):
+            if not (has_urgency or has_financial or has_social_eng or has_critical or has_suspicious_url):
                 is_clearly_safe = True
+                base_risk_score = min(base_risk_score, 0.25)
                 logger.info("✅ CLEARLY SAFE: Reputable sender with no phishing indicators")
 
-            # Pattern 2: Order/shipping confirmation patterns
-            safe_subjects = ['order', 'shipped', 'delivery', 'receipt', 'confirmation', 'tracking']
-            if any(word in subject for word in safe_subjects):
-                is_clearly_safe = True
-                logger.info("✅ CLEARLY SAFE: Order/confirmation email from reputable sender")
-
-        # If clearly safe, cap the base risk at 30%
+        # Apply safe pattern cap
         if is_clearly_safe:
-            base_risk_score = min(base_risk_score, 0.30)
             logger.info(f"🛡️ SAFE PATTERN DETECTED: Risk capped at {base_risk_score:.2%}")
 
+        # ========================================================================
         # PRIORITY 1: Check for high-risk phishing patterns
         # These patterns INCREASE risk regardless of sender
+        # ========================================================================
         risk_boost = 0.0
         has_high_risk_patterns = False
 
@@ -608,7 +681,7 @@ class UnifiedDetectionEngine:
             has_high_risk_patterns = True
             logger.info("🚨 CRITICAL PATTERN: Urgency + Financial combination (+25% risk)")
 
-        # Pattern 2: Multiple urgency keywords
+        # Pattern 2: Multiple urgency keywords (3+)
         if '🚨 URGENT: Contains 3' in ' '.join(risk_factors) or '🚨 URGENT: Contains 4' in ' '.join(risk_factors):
             risk_boost += 0.15  # Add 15% to risk
             has_high_risk_patterns = True
@@ -638,7 +711,9 @@ class UnifiedDetectionEngine:
         if risk_boost > 0:
             logger.info(f"📈 RISK BOOST APPLIED: {base_risk_score:.2%} → {boosted_risk_score:.2%} (+{risk_boost:.2%})")
 
+        # ========================================================================
         # PRIORITY 2: Apply sender reputation adjustment
+        # ========================================================================
         final_risk_score = boosted_risk_score
         adjustment_applied = False
 
@@ -646,7 +721,7 @@ class UnifiedDetectionEngine:
         if has_high_risk_patterns:
             # For high-risk patterns, reduce the benefit of reputable senders
             if sender_reputation >= 0.8:
-                # Only reduce by 20% instead of 60% when high-risk patterns present
+                # Only reduce by 20% instead of much more when high-risk patterns present
                 adjustment_factor = 0.8  # Reduce to 80% of boosted score
                 final_risk_score = boosted_risk_score * adjustment_factor
 
@@ -673,7 +748,7 @@ class UnifiedDetectionEngine:
             if sender_reputation >= 0.8:
                 # More aggressive reduction for clearly safe emails
                 if is_clearly_safe:
-                    adjustment_factor = 0.15  # Very aggressive - reduce to 15%
+                    adjustment_factor = 0.12  # Very aggressive - reduce to 12%
                     logger.info(f"✓ REPUTABLE SENDER + SAFE PATTERN")
                 elif boosted_risk_score >= 0.85:
                     adjustment_factor = 0.6  # Less aggressive for high base risk
@@ -711,7 +786,9 @@ class UnifiedDetectionEngine:
         # Ensure risk score stays within bounds
         final_risk_score = max(0.0, min(1.0, final_risk_score))
 
+        # ========================================================================
         # Determine threat level
+        # ========================================================================
         if final_risk_score >= 0.85:
             threat_level = ThreatLevel.CRITICAL
         elif final_risk_score >= 0.7:
@@ -748,7 +825,8 @@ class UnifiedDetectionEngine:
             'boosted_risk_score': boosted_risk_score,
             'risk_boost': risk_boost,
             'sender_reputation': sender_reputation,
-            'has_high_risk_patterns': has_high_risk_patterns
+            'has_high_risk_patterns': has_high_risk_patterns,
+            'is_clearly_safe': is_clearly_safe
         }
 
     def _create_default_result(self, email_data: Dict, error_msg: str) -> UnifiedDetectionResult:

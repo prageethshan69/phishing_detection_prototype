@@ -201,7 +201,7 @@ class FeatureExtractor:
                 'netflix.com', 'spotify.com', 'dropbox.com',
                 'zoom.us', 'slack.com', 'github.com',
                 'atlassian.com', 'salesforce.com', 'notion.so',
-                'canva.com',  # Canva
+                'canva.com','screenrant.com', 'gamma.app', 'info.paperpal.com' # Canva
 
                 # Email/Marketing platforms
                 'sendgrid.net', 'mailchimp.com', 'constantcontact.com',
