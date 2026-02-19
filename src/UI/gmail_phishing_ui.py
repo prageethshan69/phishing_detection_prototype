@@ -67,15 +67,15 @@ st.markdown("""
     }
     .risk-high {
         border-left: 4px solid #e74c3c;
-        background: #fff5f5;
+        background: #ffc8c8;
     }
     .risk-medium {
         border-left: 4px solid #f39c12;
-        background: #fffbf0;
+        background: ##f9e3a7;
     }
     .risk-low {
         border-left: 4px solid #27ae60;
-        background: #f0fff4;
+        background: ##a8fdbf;
     }
     .stButton>button {
         width: 100%;
